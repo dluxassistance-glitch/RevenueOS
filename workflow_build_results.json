@@ -1,0 +1,325 @@
+{
+  "built_at": "2026-04-01T21:36:20.095523Z",
+  "location_id": "fCIUhPR1K5pBsyghFmSI",
+  "tags": {
+    "reactivation-enrolled": null,
+    "reactivation-responded": null,
+    "reactivation-converted": null,
+    "reactivation-unsubscribed": null,
+    "reactivation-no-response": null
+  },
+  "sms_templates": [
+    {
+      "name": "Reactivation SMS 1 \u2014 We Miss You (Day 0)",
+      "day": 0,
+      "id": null
+    },
+    {
+      "name": "Reactivation SMS 2 \u2014 Exclusive Offer (Day 5)",
+      "day": 5,
+      "id": null
+    },
+    {
+      "name": "Reactivation SMS 3 \u2014 Last Chance (Day 12)",
+      "day": 12,
+      "id": null
+    }
+  ],
+  "email_templates": [
+    {
+      "name": "Reactivation Email 1 \u2014 We've Been Thinking About You (Day 2)",
+      "day": 2,
+      "id": null
+    },
+    {
+      "name": "Reactivation Email 2 \u2014 Exclusive Offer for Past Clients (Day 7)",
+      "day": 7,
+      "id": null
+    },
+    {
+      "name": "Reactivation Email 3 \u2014 Last Chance, We're Saving Your Spot (Day 14)",
+      "day": 14,
+      "id": null
+    }
+  ],
+  "smart_list": {
+    "name": "Inactive Clients \u2014 Reactivation Candidates",
+    "id": null,
+    "description": "Contacts with no activity in 90+ days who have NOT been enrolled in or completed the reactivation workflow. Use this list to trigger the reactivation workflow in bulk or on a schedule.",
+    "filters": [
+      {
+        "field": "lastActivityDate",
+        "operator": "lt",
+        "value": "90_days_ago",
+        "label": "Last Activity > 90 days ago"
+      },
+      {
+        "field": "tags",
+        "operator": "not_contains",
+        "value": "reactivation-enrolled",
+        "label": "Not already in reactivation sequence"
+      },
+      {
+        "field": "tags",
+        "operator": "not_contains",
+        "value": "reactivation-converted",
+        "label": "Has not already converted"
+      },
+      {
+        "field": "tags",
+        "operator": "not_contains",
+        "value": "reactivation-unsubscribed",
+        "label": "Has not opted out"
+      }
+    ]
+  },
+  "workflow": {
+    "id": null,
+    "name": "Client Reactivation Workflow",
+    "status": "draft",
+    "definition": {
+      "name": "Client Reactivation Workflow",
+      "locationId": "fCIUhPR1K5pBsyghFmSI",
+      "status": "draft",
+      "description": "14-day automated reactivation sequence for inactive clients. Sends 3 SMS + 3 emails with increasing urgency. Branches at every touchpoint \u2014 converts engaged contacts immediately, routes non-responders to the next message, and tags everyone at completion.",
+      "triggers": [
+        {
+          "type": "TAG_ADDED",
+          "name": "Trigger \u2014 reactivation-start tag added",
+          "filters": [
+            {
+              "field": "tags",
+              "operator": "CONTAINS",
+              "value": "reactivation-start"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "type": "ADD_TAG",
+          "name": "Tag: Enrolled in Reactivation",
+          "tags": [
+            null
+          ]
+        },
+        {
+          "type": "SEND_SMS",
+          "name": "SMS 1 \u2014 We Miss You (Day 0)",
+          "templateId": "SMS_TEMPLATE_1_ID"
+        },
+        {
+          "type": "WAIT",
+          "name": "Wait 2 Days",
+          "delay": {
+            "value": 2,
+            "unit": "days"
+          }
+        },
+        {
+          "type": "IF_ELSE",
+          "name": "Branch 1 \u2014 Responded After SMS 1?",
+          "conditions": [
+            {
+              "type": "TAG",
+              "operator": "CONTAINS",
+              "value": null
+            }
+          ],
+          "trueActions": [
+            {
+              "type": "ADD_TAG",
+              "name": "Tag: Converted",
+              "tags": [
+                null
+              ]
+            },
+            {
+              "type": "ASSIGN_USER",
+              "name": "Assign to Sales Team"
+            },
+            {
+              "type": "END",
+              "name": "End \u2014 Contact Responded"
+            }
+          ],
+          "falseActions": [
+            {
+              "type": "SEND_EMAIL",
+              "name": "Email 1 \u2014 We've Been Thinking About You (Day 2)",
+              "templateId": "EMAIL_TEMPLATE_1_ID"
+            },
+            {
+              "type": "WAIT",
+              "name": "Wait 3 Days",
+              "delay": {
+                "value": 3,
+                "unit": "days"
+              }
+            },
+            {
+              "type": "IF_ELSE",
+              "name": "Branch 2 \u2014 Responded After Email 1?",
+              "conditions": [
+                {
+                  "type": "TAG",
+                  "operator": "CONTAINS",
+                  "value": null
+                }
+              ],
+              "trueActions": [
+                {
+                  "type": "ADD_TAG",
+                  "name": "Tag: Converted",
+                  "tags": [
+                    null
+                  ]
+                },
+                {
+                  "type": "ASSIGN_USER",
+                  "name": "Assign to Sales Team"
+                },
+                {
+                  "type": "END",
+                  "name": "End \u2014 Contact Responded"
+                }
+              ],
+              "falseActions": [
+                {
+                  "type": "SEND_SMS",
+                  "name": "SMS 2 \u2014 Exclusive Offer (Day 5)",
+                  "templateId": "SMS_TEMPLATE_2_ID"
+                },
+                {
+                  "type": "WAIT",
+                  "name": "Wait 2 Days",
+                  "delay": {
+                    "value": 2,
+                    "unit": "days"
+                  }
+                },
+                {
+                  "type": "SEND_EMAIL",
+                  "name": "Email 2 \u2014 Exclusive Offer (Day 7)",
+                  "templateId": "EMAIL_TEMPLATE_2_ID"
+                },
+                {
+                  "type": "WAIT",
+                  "name": "Wait 5 Days",
+                  "delay": {
+                    "value": 5,
+                    "unit": "days"
+                  }
+                },
+                {
+                  "type": "IF_ELSE",
+                  "name": "Branch 3 \u2014 Responded After Round 2?",
+                  "conditions": [
+                    {
+                      "type": "TAG",
+                      "operator": "CONTAINS",
+                      "value": null
+                    }
+                  ],
+                  "trueActions": [
+                    {
+                      "type": "ADD_TAG",
+                      "name": "Tag: Converted",
+                      "tags": [
+                        null
+                      ]
+                    },
+                    {
+                      "type": "ASSIGN_USER",
+                      "name": "Assign to Sales Team"
+                    },
+                    {
+                      "type": "END",
+                      "name": "End \u2014 Contact Responded"
+                    }
+                  ],
+                  "falseActions": [
+                    {
+                      "type": "SEND_SMS",
+                      "name": "SMS 3 \u2014 Last Chance (Day 12)",
+                      "templateId": "SMS_TEMPLATE_3_ID"
+                    },
+                    {
+                      "type": "WAIT",
+                      "name": "Wait 2 Days",
+                      "delay": {
+                        "value": 2,
+                        "unit": "days"
+                      }
+                    },
+                    {
+                      "type": "SEND_EMAIL",
+                      "name": "Email 3 \u2014 Last Chance (Day 14)",
+                      "templateId": "EMAIL_TEMPLATE_3_ID"
+                    },
+                    {
+                      "type": "WAIT",
+                      "name": "Wait 3 Days \u2014 Final",
+                      "delay": {
+                        "value": 3,
+                        "unit": "days"
+                      }
+                    },
+                    {
+                      "type": "IF_ELSE",
+                      "name": "Branch 4 \u2014 Final Response Check (Day 17)",
+                      "conditions": [
+                        {
+                          "type": "TAG",
+                          "operator": "CONTAINS",
+                          "value": null
+                        }
+                      ],
+                      "trueActions": [
+                        {
+                          "type": "ADD_TAG",
+                          "name": "Tag: Converted",
+                          "tags": [
+                            null
+                          ]
+                        },
+                        {
+                          "type": "ASSIGN_USER",
+                          "name": "Assign to Sales Team"
+                        },
+                        {
+                          "type": "END",
+                          "name": "End \u2014 Contact Responded"
+                        }
+                      ],
+                      "falseActions": [
+                        {
+                          "type": "ADD_TAG",
+                          "name": "Tag: No Response \u2014 Sequence Complete",
+                          "tags": [
+                            null
+                          ]
+                        },
+                        {
+                          "type": "REMOVE_TAG",
+                          "name": "Remove: Enrolled Tag",
+                          "tags": [
+                            null
+                          ]
+                        },
+                        {
+                          "type": "END",
+                          "name": "End \u2014 No Response After 17 Days"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
