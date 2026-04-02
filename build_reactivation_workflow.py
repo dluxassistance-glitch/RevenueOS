@@ -1,20 +1,33 @@
 #!/usr/bin/env python3
 """
-RevenueOS — Client Reactivation Workflow Builder
-=================================================
-Builds the complete 14-day client reactivation system in GoHighLevel
-via the REST API (Private Integration Token / v2).
+RevenueOS — Reactivation: Existing Clients Workflow Builder
+===========================================================
+Builds the complete "Reactivation — Existing Clients" system in GoHighLevel
+via the REST API (Private Integration Token v2).
 
 What gets created:
-  • 5 workflow tracking tags
-  • 3 SMS message templates  (Days 0, 5, 12)
-  • 3 HTML email templates   (Days 2, 7, 14)
-  • Smart list filter        (inactive 90+ days, not yet enrolled)
-  • Full workflow definition  (19 steps, 4 branch points, wait timers)
+  • 6 tags
+      reactivation-60day, reactivation-active, warm-reactivation,
+      cold-reactivation, reactivation-booked, seasonal-reentry
+  • 2 smart list definitions (saved to JSON — GHL API does not expose
+      a public Smart List creation endpoint; see manual steps below)
+  • Full workflow: "Reactivation — Existing Clients"
+      Trigger  : Contact Tag Added → reactivation-60day
+      Mode     : No re-entry
+      Goal     : Exit immediately when appointment is booked
+      12 steps : 2× If/Else branches, 3× SMS, 2× Email, 1× Voicemail
+                 Drop, 4× Wait, 1× Internal Task, 1× Airtable webhook
 
 Usage:
   pip install -r requirements.txt
+  export AIRTABLE_WEBHOOK_URL="https://hooks.airtable.com/..."   # required
   python3 build_reactivation_workflow.py
+
+Manual steps (API limitations):
+  • Smart Lists must be created in GHL UI → Contacts → Smart Lists.
+    The full filter definitions are printed at the end of this run.
+  • Voicemail Drop (Step 10) — set the voicemail audio file manually
+    inside the workflow after the script creates the draft.
 """
 
 import json
@@ -34,8 +47,15 @@ for _k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy",
 # CONFIGURATION
 # =============================================================================
 
-API_KEY     = "pit-2abd26b8-2680-4a35-a6ef-c41dc1c89c02"
+API_KEY     = "pit-b4f19be5-ce82-4f8f-a6ad-91a22bc01f15"
 LOCATION_ID = "fCIUhPR1K5pBsyghFmSI"
+
+# ── Airtable webhook — set via env var or replace placeholder below ──────────
+import os as _os
+AIRTABLE_WEBHOOK_URL = _os.environ.get(
+    "AIRTABLE_WEBHOOK_URL",
+    "https://hooks.airtable.com/YOUR_WEBHOOK_ID_HERE"
+)
 
 BASE_V2 = "https://services.leadconnectorhq.com"
 BASE_V1 = "https://rest.gohighlevel.com/v1"
@@ -52,79 +72,77 @@ HEADERS_V1 = {
 }
 
 # =============================================================================
-# MESSAGE TEMPLATES
+# MESSAGE CONTENT
 # =============================================================================
 
-SMS_TEMPLATES = [
-    {
-        "name": "Reactivation SMS 1 — We Miss You (Day 0)",
-        "day":  0,
-        "body": (
-            "Hey {{contact.first_name}}! It's been a while and we've been "
-            "thinking about you. We have exciting updates and would love to "
-            "reconnect. Are you open to a quick chat? Reply YES or call "
-            "{{location.phone}}. Reply STOP to opt out."
-        ),
-    },
-    {
-        "name": "Reactivation SMS 2 — Exclusive Offer (Day 5)",
-        "day":  5,
-        "body": (
-            "{{contact.first_name}}, as a valued past client we have an "
-            "exclusive offer saved just for you. Limited spots available — "
-            "interested? Reply YES and we'll reach out personally. "
-            "Reply STOP to opt out."
-        ),
-    },
-    {
-        "name": "Reactivation SMS 3 — Last Chance (Day 12)",
-        "body": (
-            "Hey {{contact.first_name}}, I wanted to personally reach out "
-            "one last time. We have limited availability and thought of you "
-            "first. Reply YES to claim your spot or call {{location.phone}}. "
-            "Reply STOP to opt out."
-        ),
-        "day":  12,
-    },
-]
+# Step 2 — immediate SMS
+SMS_1_BODY = (
+    "Hey {{contact.first_name}}! It's {{location.name}} — we've been thinking "
+    "about you. It's been a little while since your last visit and we just "
+    "wanted to check in. How have you been feeling lately?"
+)
 
-EMAIL_TEMPLATES = [
-    {
-        "name":    "Reactivation Email 1 — We've Been Thinking About You (Day 2)",
-        "day":     2,
-        "subject": "We've been thinking about you, {{contact.first_name}}",
-        "body": """\
+# Step 6 — Day 7 SMS (after 3+4-day waits)
+SMS_2_BODY = (
+    "{{contact.first_name}}, we'd love to have you back! As a returning client "
+    "we're offering you a complimentary add-on with your next visit this month "
+    "— our way of saying we appreciate you. Ready to book? {{location.calendar_link}}"
+)
+
+# Step 12-YES branch — warm re-engagement SMS
+SMS_WARM_BODY = (
+    "{{contact.first_name}}, your complimentary add-on is still waiting for "
+    "you! Spots are filling up fast this month — grab yours here: "
+    "{{location.calendar_link}}. Can't wait to see you back."
+)
+
+# Step 12-NO branch — cold close SMS
+SMS_COLD_BODY = (
+    "Hey {{contact.first_name}} — we totally understand life gets busy and "
+    "wellness looks different for everyone at different times. We'll give you "
+    "some space, but we're always here when you're ready. Just reply to this "
+    "message anytime and we'll take care of you. Take care of yourself!"
+)
+
+# Step 10 — Voicemail drop script (reference only — audio file set in UI)
+VOICEMAIL_SCRIPT = (
+    "Hey {{contact.first_name}}, this is [Name] from {{location.name}} — just "
+    "reaching out personally because we genuinely care about your wellness "
+    "journey and want to make sure you're still feeling your best. We have "
+    "something special set aside for you whenever you're ready to come back in. "
+    "Call or text us anytime — we'd love to see you soon. Take care!"
+)
+
+EMAIL_1 = {
+    "name":    "Reactivation — What's New at [Business Name] (Day 3)",
+    "subject": "What's new at {{location.name}} — we've been busy",
+    "body": """\
 <!DOCTYPE html>
 <html>
 <body style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#333;">
-  <h2 style="color:#2c5f8a;">Hey {{contact.first_name}},</h2>
+  <p>Hi {{contact.first_name}},</p>
 
-  <p>It's been a while since we've connected, and we genuinely miss working with you.</p>
-
-  <p>We've been making exciting improvements and wanted you to be among the first to know.
-  Here's what's new:</p>
+  <p>We've added some exciting things since your last visit and wanted to make
+  sure you knew about them.</p>
 
   <ul>
-    <li>Enhanced service offerings tailored to clients like you</li>
-    <li>Streamlined processes that save you time and money</li>
-    <li>Dedicated support to help you hit your goals faster</li>
+    <li>[New service or treatment]</li>
+    <li>[New technology or equipment]</li>
+    <li>[New team member or credential]</li>
   </ul>
 
-  <p>We'd love to reconnect and show you what's changed. Would you be open to a
-  quick 15-minute call this week?</p>
+  <p>Your wellness goals haven't changed — and neither has our commitment to
+  helping you reach them. When you're ready to pick back up, we're here.</p>
 
   <p style="text-align:center;margin:32px 0;">
-    <a href="{{location.website}}"
+    <a href="{{location.calendar_link}}"
        style="background:#2c5f8a;color:#fff;padding:12px 28px;text-decoration:none;
               border-radius:4px;font-weight:bold;">
-      Schedule a Quick Chat
+      Book My Appointment
     </a>
   </p>
 
-  <p>No pressure at all — we just want to make sure you have everything you need
-  to succeed.</p>
-
-  <p>Talk soon,<br>{{location.name}}</p>
+  <p>{{location.name}}</p>
 
   <hr style="border:1px solid #eee;margin-top:32px;">
   <p style="font-size:12px;color:#999;">
@@ -133,42 +151,49 @@ EMAIL_TEMPLATES = [
   </p>
 </body>
 </html>""",
-    },
-    {
-        "name":    "Reactivation Email 2 — Exclusive Offer for Past Clients (Day 7)",
-        "day":     7,
-        "subject": "{{contact.first_name}}, this exclusive offer is for past clients only",
-        "body": """\
+}
+
+EMAIL_2 = {
+    "name":    "Reactivation — Real People, Real Results (Day 14)",
+    "subject": "Real people, real results — this is what's possible",
+    "body": """\
 <!DOCTYPE html>
 <html>
 <body style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#333;">
-  <h2 style="color:#2c5f8a;">{{contact.first_name}}, we've saved something special for you</h2>
+  <p>Hi {{contact.first_name}},</p>
 
-  <p>Because you've worked with us before, we want to offer you something we
-  don't share with everyone.</p>
+  <p>Sometimes the best thing we can say is nothing — and let our clients do
+  the talking.</p>
 
-  <div style="background:#f0f7ff;border-left:4px solid #2c5f8a;padding:20px;margin:24px 0;">
-    <h3 style="margin-top:0;color:#2c5f8a;">Past-Client Exclusive</h3>
-    <p>We're offering returning clients a <strong>priority onboarding slot</strong>
-    with dedicated support — no waiting, no generic process. Personalized attention
-    to get you results fast.</p>
-    <p><strong>This offer expires in 7 days.</strong></p>
-  </div>
+  <blockquote style="border-left:4px solid #2c5f8a;padding:12px 20px;
+                     background:#f0f7ff;margin:24px 0;border-radius:0 4px 4px 0;">
+    <p>[Insert testimonial 1 — relevant to treatment or wellness service]</p>
+  </blockquote>
 
-  <p>You already know what we do and how we work. Coming back is simple — let's
-  pick up where we left off and take things to the next level.</p>
+  <blockquote style="border-left:4px solid #2c5f8a;padding:12px 20px;
+                     background:#f0f7ff;margin:24px 0;border-radius:0 4px 4px 0;">
+    <p>[Insert testimonial 2]</p>
+  </blockquote>
+
+  <blockquote style="border-left:4px solid #2c5f8a;padding:12px 20px;
+                     background:#f0f7ff;margin:24px 0;border-radius:0 4px 4px 0;">
+    <p>[Insert testimonial 3]</p>
+  </blockquote>
+
+  <p>This is what's possible when you invest in yourself consistently. Your
+  last visit was a great step — let's keep that momentum going.</p>
+
+  <p>Your returning-client offer is still available through [date].</p>
 
   <p style="text-align:center;margin:32px 0;">
-    <a href="{{location.website}}"
-       style="background:#e8622a;color:#fff;padding:12px 28px;text-decoration:none;
+    <a href="{{location.calendar_link}}"
+       style="background:#2c5f8a;color:#fff;padding:12px 28px;text-decoration:none;
               border-radius:4px;font-weight:bold;">
-      Claim Your Spot Now
+      Book Now
     </a>
   </p>
 
-  <p>Questions? Reply to this email or call us at {{location.phone}}.</p>
-
-  <p>Best,<br>{{location.name}} Team</p>
+  <p>{{location.name}}</p>
 
   <hr style="border:1px solid #eee;margin-top:32px;">
   <p style="font-size:12px;color:#999;">
@@ -177,262 +202,281 @@ EMAIL_TEMPLATES = [
   </p>
 </body>
 </html>""",
-    },
-    {
-        "name":    "Reactivation Email 3 — Last Chance, We're Saving Your Spot (Day 14)",
-        "day":     14,
-        "subject": "Last chance, {{contact.first_name}} — we're holding your spot until tonight",
-        "body": """\
-<!DOCTYPE html>
-<html>
-<body style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#333;">
-  <h2 style="color:#c0392b;">{{contact.first_name}}, this is our final message</h2>
-
-  <p>We've reached out a few times and want to be respectful of your inbox —
-  so this is our last message.</p>
-
-  <p>But before we go, we want to make sure you haven't missed this:</p>
-
-  <div style="background:#fff5f5;border:2px solid #c0392b;padding:20px;
-              margin:24px 0;text-align:center;">
-    <h3 style="color:#c0392b;margin-top:0;">Your Exclusive Spot Expires Tonight</h3>
-    <p>We've been holding a priority onboarding slot in your name. If we don't
-    hear back today, we'll release it to the waitlist.</p>
-    <p style="font-size:22px;font-weight:bold;color:#c0392b;">
-      Don't let it go to someone else.
-    </p>
-  </div>
-
-  <p style="text-align:center;margin:32px 0;">
-    <a href="{{location.website}}"
-       style="background:#c0392b;color:#fff;padding:14px 32px;text-decoration:none;
-              border-radius:4px;font-weight:bold;font-size:16px;">
-      Yes, I Want My Spot
-    </a>
-  </p>
-
-  <p>If now isn't the right time, no worries at all. Just reply
-  <strong>"NOT NOW"</strong> and we'll follow up in a few months instead.</p>
-
-  <p>Either way, it's been a pleasure working with you and we wish you
-  nothing but success.</p>
-
-  <p>With appreciation,<br>{{location.name}}</p>
-
-  <hr style="border:1px solid #eee;margin-top:32px;">
-  <p style="font-size:12px;color:#999;">
-    {{location.address}}, {{location.city}}, {{location.state}} &nbsp;|&nbsp;
-    <a href="{{contact.unsubscribe_url}}">Unsubscribe</a>
-  </p>
-</body>
-</html>""",
-    },
-]
+}
 
 # =============================================================================
 # TAGS
 # =============================================================================
 
 TAGS = [
-    "reactivation-enrolled",      # added at workflow entry
-    "reactivation-responded",     # added manually / via inbound trigger when reply received
-    "reactivation-converted",     # added when contact books / purchases
-    "reactivation-unsubscribed",  # added when contact opts out via STOP or email unsub
-    "reactivation-no-response",   # added at end of sequence if no reply
+    "reactivation-60day",    # trigger tag — added to enroll contact in workflow
+    "reactivation-active",   # contact has an active / upcoming appointment
+    "warm-reactivation",     # engaged with campaign (clicked / replied)
+    "cold-reactivation",     # no engagement after full sequence
+    "reactivation-booked",   # booked appointment during sequence
+    "seasonal-reentry",      # cold contact — re-target next season
 ]
 
 # =============================================================================
-# SMART LIST FILTER DEFINITION
+# SMART LIST DEFINITIONS  (cannot be created via GHL public API — manual setup)
 # =============================================================================
 
-SMART_LIST = {
-    "name":        "Inactive Clients — Reactivation Candidates",
-    "description": (
-        "Contacts with no activity in 90+ days who have NOT been enrolled "
-        "in or completed the reactivation workflow. Use this list to trigger "
-        "the reactivation workflow in bulk or on a schedule."
-    ),
-    "filters": [
-        {
-            "field":    "lastActivityDate",
-            "operator": "lt",
-            "value":    "90_days_ago",
-            "label":    "Last Activity > 90 days ago",
-        },
-        {
-            "field":    "tags",
-            "operator": "not_contains",
-            "value":    "reactivation-enrolled",
-            "label":    "Not already in reactivation sequence",
-        },
-        {
-            "field":    "tags",
-            "operator": "not_contains",
-            "value":    "reactivation-converted",
-            "label":    "Has not already converted",
-        },
-        {
-            "field":    "tags",
-            "operator": "not_contains",
-            "value":    "reactivation-unsubscribed",
-            "label":    "Has not opted out",
-        },
-    ],
-}
+SMART_LISTS = [
+    {
+        "name": "Lapsed Clients 60 Day",
+        "filters": [
+            {
+                "field":    "lastAppointmentDate",
+                "operator": "more_than_days_ago",
+                "value":    60,
+                "label":    "Last Appointment Date > 60 days ago",
+            },
+            {
+                "field":    "tags",
+                "operator": "not_contains",
+                "value":    "Active Member",
+                "label":    "Tag does NOT contain 'Active Member'",
+            },
+            {
+                "field":    "tags",
+                "operator": "not_contains",
+                "value":    "Do Not Contact",
+                "label":    "Tag does NOT contain 'Do Not Contact'",
+            },
+            {
+                "field":    "contactType",
+                "operator": "is",
+                "value":    "client",
+                "label":    "Contact Type is Client",
+            },
+        ],
+    },
+    {
+        "name": "Lapsed Clients 90 Day",
+        "filters": [
+            {
+                "field":    "lastAppointmentDate",
+                "operator": "more_than_days_ago",
+                "value":    90,
+                "label":    "Last Appointment Date > 90 days ago",
+            },
+            {
+                "field":    "tags",
+                "operator": "not_contains",
+                "value":    "Active Member",
+                "label":    "Tag does NOT contain 'Active Member'",
+            },
+            {
+                "field":    "tags",
+                "operator": "not_contains",
+                "value":    "Do Not Contact",
+                "label":    "Tag does NOT contain 'Do Not Contact'",
+            },
+            {
+                "field":    "contactType",
+                "operator": "is",
+                "value":    "client",
+                "label":    "Contact Type is Client",
+            },
+        ],
+    },
+]
 
 # =============================================================================
-# WORKFLOW DEFINITION (built after template IDs are known)
+# WORKFLOW DEFINITION
 # =============================================================================
 
-def build_workflow_payload(tag_ids: dict, sms_ids: list, email_ids: list) -> dict:
+def build_workflow_payload() -> dict:
     """
-    Assembles the full workflow payload for POST /workflows/.
+    Assembles the full "Reactivation — Existing Clients" workflow payload.
 
-    Timeline:
-      Day 0  — SMS 1  (We Miss You)
-      Day 2  — Email 1 (We've Been Thinking About You)       [branch if responded]
-      Day 5  — SMS 2  (Exclusive Offer)                      [branch if responded]
-      Day 7  — Email 2 (Exclusive Offer)
-      Day 12 — SMS 3  (Last Chance)                          [branch if responded]
-      Day 14 — Email 3 (Last Chance — Final)
-      Day 17 — Final branch → tag no-response or convert
+    Trigger : Contact Tag Added → reactivation-60day
+    Mode    : No re-entry
+    Goal    : Exit immediately when appointment is booked
+
+    Step  1 – If/Else: "Do Not Contact" tag OR future appointment exists
+                YES → Remove tag reactivation-60day → End
+                NO  → Continue
+    Step  2 – Send SMS immediately (check-in)
+    Step  3 – Wait 3 days
+    Step  4 – Send Email 1 (what's new)
+    Step  5 – Wait 4 days
+    Step  6 – Send SMS 2 (complimentary add-on offer)
+    Step  7 – Wait 7 days
+    Step  8 – Send Email 2 (testimonials)
+    Step  9 – Wait 10 days
+    Step 10 – Voicemail Drop
+    Step 11 – Wait 2 days
+    Step 12 – If/Else: clicked any link OR replied to any message
+                YES (warm) → add warm-reactivation tag
+                             create internal task
+                             send warm SMS
+                             wait 30 days
+                             fire Airtable webhook (status=warm)
+                             End
+                NO  (cold) → add cold-reactivation tag
+                             send cold SMS
+                             add seasonal-reentry tag
+                             fire Airtable webhook (status=cold)
+                             End
     """
 
-    def sms_id(i):
-        return sms_ids[i] if i < len(sms_ids) and sms_ids[i] else f"SMS_TEMPLATE_{i+1}_ID"
+    # ── Airtable webhook action ──────────────────────────────────────────────
+    def airtable_webhook(final_status: str) -> dict:
+        return {
+            "type": "WEBHOOK",
+            "name": f"Airtable Webhook — {final_status}",
+            "method": "POST",
+            "url": AIRTABLE_WEBHOOK_URL,
+            "headers": {"Content-Type": "application/json"},
+            "body": {
+                "contact_first_name":  "{{contact.first_name}}",
+                "contact_last_name":   "{{contact.last_name}}",
+                "phone":               "{{contact.phone}}",
+                "email":               "{{contact.email}}",
+                "last_appointment_date": "{{contact.last_appointment_date}}",
+                "campaign_entry_date": "{{workflow.enrollment_date}}",
+                "tags_applied":        "{{contact.tags}}",
+                "final_status":        final_status,
+                "workflow_exit_date":  "{{now}}",
+            },
+        }
 
-    def email_id(i):
-        return email_ids[i] if i < len(email_ids) and email_ids[i] else f"EMAIL_TEMPLATE_{i+1}_ID"
-
-    enrolled_tag    = tag_ids.get("reactivation-enrolled",     "reactivation-enrolled")
-    responded_tag   = tag_ids.get("reactivation-responded",    "reactivation-responded")
-    converted_tag   = tag_ids.get("reactivation-converted",    "reactivation-converted")
-    no_response_tag = tag_ids.get("reactivation-no-response",  "reactivation-no-response")
-
-    # ------------------------------------------------------------------
-    # Shared sub-sequences reused in every "YES" branch
-    # ------------------------------------------------------------------
-    responded_actions = [
-        {"type": "ADD_TAG",     "name": "Tag: Converted",          "tags": [converted_tag]},
-        {"type": "ASSIGN_USER", "name": "Assign to Sales Team"},
-        {"type": "END",         "name": "End — Contact Responded"},
-    ]
-
-    final_no_response_actions = [
-        {"type": "ADD_TAG",    "name": "Tag: No Response — Sequence Complete",
-         "tags": [no_response_tag]},
-        {"type": "REMOVE_TAG", "name": "Remove: Enrolled Tag",
-         "tags": [enrolled_tag]},
-        {"type": "END",        "name": "End — No Response After 17 Days"},
-    ]
-
-    # ------------------------------------------------------------------
-    # Full workflow action tree (built inside-out)
-    # ------------------------------------------------------------------
-
-    # Branch 4 — final check (Day 17)
-    branch_4 = {
-        "type":         "IF_ELSE",
-        "name":         "Branch 4 — Final Response Check (Day 17)",
-        "conditions": [{"type": "TAG", "operator": "CONTAINS", "value": responded_tag}],
-        "trueActions":  responded_actions,
-        "falseActions": final_no_response_actions,
-    }
-
-    # Branch 3 — after round 2 (Day 12, before SMS 3)
-    branch_3 = {
-        "type":         "IF_ELSE",
-        "name":         "Branch 3 — Responded After Round 2?",
-        "conditions": [{"type": "TAG", "operator": "CONTAINS", "value": responded_tag}],
-        "trueActions":  responded_actions,
+    # ── Step 1: Guard branch ─────────────────────────────────────────────────
+    step1_guard = {
+        "type": "IF_ELSE",
+        "name": "Step 1 — Guard: Do Not Contact OR future appointment",
+        "conditions": {
+            "operator": "OR",
+            "filters": [
+                {"type": "CONTACT_TAG",    "operator": "CONTAINS",  "value": "Do Not Contact"},
+                {"type": "APPOINTMENT",    "operator": "EXISTS",    "value": "future"},
+            ],
+        },
+        "trueActions": [
+            {"type": "REMOVE_TAG", "name": "Remove trigger tag",
+             "tags": ["reactivation-60day"]},
+            {"type": "END",        "name": "End — Do Not Contact / already booked"},
+        ],
         "falseActions": [
-            # SMS 3 — Day 12
-            {"type": "SEND_SMS",  "name": "SMS 3 — Last Chance (Day 12)",
-             "templateId": sms_id(2)},
-            {"type": "WAIT",      "name": "Wait 2 Days",
-             "delay": {"value": 2, "unit": "days"}},
-            # Email 3 — Day 14
-            {"type": "SEND_EMAIL", "name": "Email 3 — Last Chance (Day 14)",
-             "templateId": email_id(2)},
-            {"type": "WAIT",       "name": "Wait 3 Days — Final",
+            # Step 2 — immediate SMS
+            {"type":    "SEND_SMS",
+             "name":    "Step 2 — SMS: Check-in",
+             "message": SMS_1_BODY},
+            # Step 3 — wait 3 days
+            {"type": "WAIT", "name": "Step 3 — Wait 3 days",
              "delay": {"value": 3, "unit": "days"}},
-            branch_4,
-        ],
-    }
-
-    # Branch 2 — after Email 1 (Day 5)
-    branch_2 = {
-        "type":         "IF_ELSE",
-        "name":         "Branch 2 — Responded After Email 1?",
-        "conditions": [{"type": "TAG", "operator": "CONTAINS", "value": responded_tag}],
-        "trueActions":  responded_actions,
-        "falseActions": [
-            # SMS 2 — Day 5
-            {"type": "SEND_SMS",  "name": "SMS 2 — Exclusive Offer (Day 5)",
-             "templateId": sms_id(1)},
-            {"type": "WAIT",      "name": "Wait 2 Days",
+            # Step 4 — Email 1
+            {"type":    "SEND_EMAIL",
+             "name":    "Step 4 — Email: What's New",
+             "subject": EMAIL_1["subject"],
+             "body":    EMAIL_1["body"]},
+            # Step 5 — wait 4 days
+            {"type": "WAIT", "name": "Step 5 — Wait 4 days",
+             "delay": {"value": 4, "unit": "days"}},
+            # Step 6 — SMS 2
+            {"type":    "SEND_SMS",
+             "name":    "Step 6 — SMS: Complimentary Add-On Offer",
+             "message": SMS_2_BODY},
+            # Step 7 — wait 7 days
+            {"type": "WAIT", "name": "Step 7 — Wait 7 days",
+             "delay": {"value": 7, "unit": "days"}},
+            # Step 8 — Email 2
+            {"type":    "SEND_EMAIL",
+             "name":    "Step 8 — Email: Real People, Real Results",
+             "subject": EMAIL_2["subject"],
+             "body":    EMAIL_2["body"]},
+            # Step 9 — wait 10 days
+            {"type": "WAIT", "name": "Step 9 — Wait 10 days",
+             "delay": {"value": 10, "unit": "days"}},
+            # Step 10 — Voicemail Drop
+            {
+                "type":   "VOICEMAIL",
+                "name":   "Step 10 — Voicemail Drop",
+                "script": VOICEMAIL_SCRIPT,
+                "note":   "Upload audio file manually in GHL Workflow UI after creation.",
+            },
+            # Step 11 — wait 2 days
+            {"type": "WAIT", "name": "Step 11 — Wait 2 days",
              "delay": {"value": 2, "unit": "days"}},
-            # Email 2 — Day 7
-            {"type": "SEND_EMAIL", "name": "Email 2 — Exclusive Offer (Day 7)",
-             "templateId": email_id(1)},
-            {"type": "WAIT",       "name": "Wait 5 Days",
-             "delay": {"value": 5, "unit": "days"}},
-            branch_3,
+            # Step 12 — Engagement branch
+            {
+                "type": "IF_ELSE",
+                "name": "Step 12 — Engagement Check: clicked link OR replied",
+                "conditions": {
+                    "operator": "OR",
+                    "filters": [
+                        {"type": "EMAIL_CLICKED",  "operator": "IS_TRUE"},
+                        {"type": "SMS_REPLIED",    "operator": "IS_TRUE"},
+                    ],
+                },
+                "trueActions": [
+                    # Warm branch
+                    {"type": "ADD_TAG", "name": "Tag: warm-reactivation",
+                     "tags": ["warm-reactivation"]},
+                    {
+                        "type":    "TASK",
+                        "name":    "Internal Task — warm reactivation outreach",
+                        "title":   "{{contact.first_name}} has been engaging with reactivation campaign — personal outreach recommended",
+                        "dueDate": "{{now + 1 day}}",
+                    },
+                    {"type":    "SEND_SMS",
+                     "name":    "SMS — Warm Re-engagement",
+                     "message": SMS_WARM_BODY},
+                    {"type": "WAIT", "name": "Wait 30 days",
+                     "delay": {"value": 30, "unit": "days"}},
+                    airtable_webhook("warm"),
+                    {"type": "END", "name": "End — Warm Branch"},
+                ],
+                "falseActions": [
+                    # Cold branch
+                    {"type": "ADD_TAG", "name": "Tag: cold-reactivation",
+                     "tags": ["cold-reactivation"]},
+                    {"type":    "SEND_SMS",
+                     "name":    "SMS — Cold Close",
+                     "message": SMS_COLD_BODY},
+                    {"type": "ADD_TAG", "name": "Tag: seasonal-reentry",
+                     "tags": ["seasonal-reentry"]},
+                    airtable_webhook("cold"),
+                    {"type": "END", "name": "End — Cold Branch"},
+                ],
+            },
         ],
     }
-
-    # Branch 1 — after SMS 1 (Day 2)
-    branch_1 = {
-        "type":         "IF_ELSE",
-        "name":         "Branch 1 — Responded After SMS 1?",
-        "conditions": [{"type": "TAG", "operator": "CONTAINS", "value": responded_tag}],
-        "trueActions":  responded_actions,
-        "falseActions": [
-            # Email 1 — Day 2
-            {"type": "SEND_EMAIL", "name": "Email 1 — We've Been Thinking About You (Day 2)",
-             "templateId": email_id(0)},
-            {"type": "WAIT",       "name": "Wait 3 Days",
-             "delay": {"value": 3, "unit": "days"}},
-            branch_2,
-        ],
-    }
-
-    # ------------------------------------------------------------------
-    # Root action sequence
-    # ------------------------------------------------------------------
-    actions = [
-        # Step 1 — Enroll
-        {"type": "ADD_TAG", "name": "Tag: Enrolled in Reactivation",
-         "tags": [enrolled_tag]},
-        # Step 2 — SMS 1 Day 0
-        {"type": "SEND_SMS", "name": "SMS 1 — We Miss You (Day 0)",
-         "templateId": sms_id(0)},
-        # Step 3 — Wait 2 days before first branch check
-        {"type": "WAIT", "name": "Wait 2 Days",
-         "delay": {"value": 2, "unit": "days"}},
-        # Branch 1
-        branch_1,
-    ]
 
     return {
-        "name":        "Client Reactivation Workflow",
+        "name":        "Reactivation — Existing Clients",
         "locationId":  LOCATION_ID,
         "status":      "draft",
+        "allowReEntry": False,
         "description": (
-            "14-day automated reactivation sequence for inactive clients. "
-            "Sends 3 SMS + 3 emails with increasing urgency. "
-            "Branches at every touchpoint — converts engaged contacts immediately, "
-            "routes non-responders to the next message, and tags everyone at completion."
+            "Automated reactivation sequence for lapsed clients. "
+            "Trigger: reactivation-60day tag added. "
+            "Sequence: guard check → SMS → 3d wait → Email 1 → 4d wait → "
+            "SMS 2 → 7d wait → Email 2 → 10d wait → Voicemail → 2d wait → "
+            "engagement branch (warm/cold) → Airtable webhook."
         ),
         "triggers": [
             {
                 "type":    "TAG_ADDED",
-                "name":    "Trigger — reactivation-start tag added",
-                "filters": [{"field": "tags", "operator": "CONTAINS",
-                              "value": "reactivation-start"}],
+                "name":    "Trigger — reactivation-60day tag added",
+                "filters": [
+                    {"field": "tag", "operator": "CONTAINS", "value": "reactivation-60day"}
+                ],
             }
         ],
-        "actions": actions,
+        "goal": {
+            "type":        "APPOINTMENT_BOOKED",
+            "name":        "Goal — Appointment Booked",
+            "description": "Exit workflow immediately when contact books an appointment",
+            "exitOnGoal":  True,
+            "actions": [
+                {"type": "ADD_TAG", "name": "Tag: reactivation-booked",
+                 "tags": ["reactivation-booked"]},
+                airtable_webhook("booked"),
+            ],
+        },
+        "actions": [step1_guard],
     }
 
 
@@ -555,33 +599,11 @@ def create_template(tpl: dict, kind: str) -> str | None:
 
 
 def create_smart_list(sl: dict) -> str | None:
-    """Tries to create a smart list / saved segment via v2."""
-    # Possible endpoints
-    endpoints = [
-        f"{BASE_V2}/contacts/smart-lists",
-        f"{BASE_V2}/locations/{LOCATION_ID}/smart-lists",
-        f"{BASE_V2}/contacts/segments",
-    ]
-    payload = {
-        "locationId":  LOCATION_ID,
-        "name":        sl["name"],
-        "description": sl["description"],
-        "filters":     sl["filters"],
-    }
-    for url in endpoints:
-        try:
-            r = api("POST", url, HEADERS_V2, payload)
-        except Exception:
-            continue
-        if r.status_code in (200, 201):
-            body = r.json()
-            sid  = (body.get("smartList") or body.get("segment") or body).get("id")
-            log(f"Smart list created: '{sl['name']}'  (id: {sid})")
-            return sid
-        if r.status_code not in (404, 405):
-            log(f"Smart list [{url}]: {r.status_code} — {r.text[:150]}", "WARN")
-
-    log("Smart list API not available — definition saved to JSON output", "SKIP")
+    """
+    Attempts smart list creation; GHL has no public API for this.
+    Always returns None and saves definition to JSON for manual creation.
+    """
+    log(f"Smart List '{sl['name']}': no public API — definition saved for manual setup", "SKIP")
     return None
 
 
@@ -621,12 +643,86 @@ def create_workflow(payload: dict) -> str | None:
 # MAIN
 # =============================================================================
 
+def print_smart_list_instructions() -> None:
+    """Prints manual setup instructions for Smart Lists (API not available)."""
+    print()
+    print("  ┌──────────────────────────────────────────────────────────┐")
+    print("  │  SMART LISTS — MANUAL SETUP REQUIRED                    │")
+    print("  │  GHL has no public API for Smart List creation.          │")
+    print("  │  Create both lists in: Contacts → Smart Lists → + New   │")
+    print("  └──────────────────────────────────────────────────────────┘")
+    for sl in SMART_LISTS:
+        print(f"\n  List name : {sl['name']}")
+        print("  Filters   :")
+        for f in sl["filters"]:
+            print(f"    • {f['label']}")
+    print()
+
+
+def print_workflow_manual_steps() -> None:
+    """Prints manual build steps if workflow creation via API fails."""
+    print()
+    print("  ┌──────────────────────────────────────────────────────────┐")
+    print("  │  WORKFLOW — MANUAL SETUP GUIDE                          │")
+    print("  │  GHL REST API does not support full workflow creation.   │")
+    print("  │  Build in: Automations → Workflows → + New Workflow      │")
+    print("  └──────────────────────────────────────────────────────────┘")
+    print()
+    print("  Workflow name : Reactivation — Existing Clients")
+    print("  Mode          : Do not allow re-entry")
+    print("  Goal          : Appointment Booked → exit + add tag reactivation-booked")
+    print("                  + fire Airtable webhook (status=booked)")
+    print()
+    steps = [
+        ("Trigger",    "Contact Tag Added → reactivation-60day"),
+        ("Step  1",    "If/Else: Tag contains 'Do Not Contact' OR future appointment exists"),
+        ("  YES",      "Remove tag reactivation-60day → End"),
+        ("  NO",       "Continue to Step 2"),
+        ("Step  2",    "Send SMS immediately — check-in message"),
+        ("Step  3",    "Wait 3 days"),
+        ("Step  4",    "Send Email 1 — 'What's new at [Business Name]'"),
+        ("Step  5",    "Wait 4 days"),
+        ("Step  6",    "Send SMS 2 — complimentary add-on offer + calendar link"),
+        ("Step  7",    "Wait 7 days"),
+        ("Step  8",    "Send Email 2 — 'Real people, real results' + testimonials"),
+        ("Step  9",    "Wait 10 days"),
+        ("Step 10",    "Voicemail Drop — upload audio file manually (script saved in JSON)"),
+        ("Step 11",    "Wait 2 days"),
+        ("Step 12",    "If/Else: clicked any link OR replied to any message"),
+        ("  YES-warm", "Add tag warm-reactivation"),
+        ("          ",  "Create task: '{{first_name}} engaging — personal outreach recommended'"),
+        ("          ",  "Send SMS — warm re-engagement + calendar link"),
+        ("          ",  "Wait 30 days"),
+        ("          ",  "Fire Airtable webhook (status=warm) → End"),
+        ("  NO-cold",  "Add tag cold-reactivation"),
+        ("          ",  "Send SMS — respectful space / reply anytime"),
+        ("          ",  "Add tag seasonal-reentry"),
+        ("          ",  "Fire Airtable webhook (status=cold) → End"),
+    ]
+    for label, desc in steps:
+        print(f"  {label:<10} {desc}")
+    print()
+    print("  Airtable webhook fields (POST body):")
+    fields = [
+        "contact_first_name", "contact_last_name", "phone", "email",
+        "last_appointment_date", "campaign_entry_date", "tags_applied",
+        "final_status (booked / warm / cold)", "workflow_exit_date",
+    ]
+    for f in fields:
+        print(f"    • {f}")
+    print()
+
+
 def main() -> None:
     print()
-    print("=" * 62)
-    print("  RevenueOS — Client Reactivation Workflow Builder")
-    print("  GoHighLevel API · Private Integration Token")
-    print("=" * 62)
+    print("=" * 64)
+    print("  RevenueOS — Reactivation: Existing Clients Workflow Builder")
+    print("  GoHighLevel API · Private Integration Token v2")
+    print("=" * 64)
+    print()
+
+    if AIRTABLE_WEBHOOK_URL.startswith("https://hooks.airtable.com/YOUR_WEBHOOK"):
+        log("AIRTABLE_WEBHOOK_URL not set — set env var or edit the constant", "WARN")
     print()
 
     # ── 0. Verify connection ─────────────────────────────────────────
@@ -634,65 +730,36 @@ def main() -> None:
     api_live = verify_location()
     if not api_live:
         log("API unreachable — running in definition-only mode.", "WARN")
-        log("All templates, tags, and workflow will be saved to JSON.", "WARN")
-        log("Run this script from a network-unrestricted environment to", "WARN")
-        log("push everything directly to your GHL account.", "WARN")
+        log("Run this script from a machine with direct internet access.", "WARN")
     print()
 
     results = {
         "built_at":       datetime.utcnow().isoformat() + "Z",
         "location_id":    LOCATION_ID,
+        "airtable_webhook_url": AIRTABLE_WEBHOOK_URL,
         "tags":           {},
-        "sms_templates":  [],
-        "email_templates":[],
-        "smart_list":     {},
+        "smart_lists":    [],
         "workflow":       {},
     }
 
     # ── 1. Tags ──────────────────────────────────────────────────────
-    log("Creating workflow tags ...", "HEAD")
+    log("Creating tags ...", "HEAD")
     for tag_name in TAGS:
         tid = create_tag(tag_name)
         results["tags"][tag_name] = tid
         time.sleep(0.25)
     print()
 
-    # ── 2. SMS Templates ─────────────────────────────────────────────
-    log("Creating SMS templates ...", "HEAD")
-    sms_ids = []
-    for tpl in SMS_TEMPLATES:
-        tid = create_template(tpl, "sms")
-        sms_ids.append(tid)
-        results["sms_templates"].append({"name": tpl["name"], "day": tpl["day"], "id": tid})
-        time.sleep(0.25)
+    # ── 2. Smart Lists (API not available — save definitions) ────────
+    log("Smart Lists — saving definitions for manual setup ...", "HEAD")
+    for sl in SMART_LISTS:
+        create_smart_list(sl)
+        results["smart_lists"].append(sl)
     print()
 
-    # ── 3. Email Templates ───────────────────────────────────────────
-    log("Creating email templates ...", "HEAD")
-    email_ids = []
-    for tpl in EMAIL_TEMPLATES:
-        tid = create_template(tpl, "email")
-        email_ids.append(tid)
-        results["email_templates"].append({"name": tpl["name"], "day": tpl["day"], "id": tid})
-        time.sleep(0.25)
-    print()
-
-    # ── 4. Smart List ────────────────────────────────────────────────
-    log("Creating smart list filter ...", "HEAD")
-    sl_id = create_smart_list(SMART_LIST)
-    results["smart_list"] = {
-        "name":        SMART_LIST["name"],
-        "id":          sl_id,
-        "description": SMART_LIST["description"],
-        "filters":     SMART_LIST["filters"],
-    }
-    print()
-
-    # ── 5. Workflow ──────────────────────────────────────────────────
+    # ── 3. Workflow ──────────────────────────────────────────────────
     log("Building workflow definition ...", "HEAD")
-    workflow_payload = build_workflow_payload(
-        results["tags"], sms_ids, email_ids
-    )
+    workflow_payload = build_workflow_payload()
     wf_id = create_workflow(workflow_payload)
     results["workflow"] = {
         "id":         wf_id,
@@ -702,70 +769,28 @@ def main() -> None:
     }
     print()
 
-    # ── 6. Save results ──────────────────────────────────────────────
+    # ── 4. Save results ──────────────────────────────────────────────
     out_file = "workflow_build_results.json"
     with open(out_file, "w") as f:
         json.dump(results, f, indent=2, default=str)
 
     # ── Summary ──────────────────────────────────────────────────────
-    tags_ok     = sum(1 for v in results["tags"].values() if v)
-    sms_ok      = sum(1 for t in results["sms_templates"]  if t["id"])
-    email_ok    = sum(1 for t in results["email_templates"] if t["id"])
-
-    print("=" * 62)
+    tags_ok = sum(1 for v in results["tags"].values() if v)
+    print("=" * 64)
     print("  BUILD SUMMARY")
-    print("=" * 62)
-    print(f"  Tags created        : {tags_ok} / {len(TAGS)}")
-    print(f"  SMS templates       : {sms_ok} / {len(SMS_TEMPLATES)}")
-    print(f"  Email templates     : {email_ok} / {len(EMAIL_TEMPLATES)}")
-    print(f"  Smart list          : {'created (id: ' + str(sl_id) + ')' if sl_id else 'definition saved'}")
-    print(f"  Workflow            : {'created (id: ' + str(wf_id) + ')' if wf_id else 'definition saved'}")
-    print(f"  Full results file   : {out_file}")
+    print("=" * 64)
+    print(f"  Tags created    : {tags_ok} / {len(TAGS)}")
+    print(f"  Smart Lists     : {len(SMART_LISTS)} definitions saved (manual setup required)")
+    print(f"  Workflow        : {'created — id: ' + str(wf_id) if wf_id else 'definition saved (manual setup required)'}")
+    print(f"  Results file    : {out_file}")
     print()
 
+    # Print manual instructions if needed
+    print_smart_list_instructions()
     if not wf_id:
-        print("  NOTE — MANUAL WORKFLOW SETUP")
-        print("  ─────────────────────────────────────────────────────")
-        print("  GHL's REST API does not expose full workflow creation.")
-        print("  Use the definition in workflow_build_results.json to")
-        print("  build the workflow in Automations → + New Workflow.")
-        print()
-        print("  STEP-BY-STEP SEQUENCE (reference):")
-        print()
-        print("  Day  0  │ Trigger: tag 'reactivation-start' added")
-        print("          │ Add tag: reactivation-enrolled")
-        print("          │ Send SMS 1 — We Miss You")
-        print("  ────────┤")
-        print("  Day  2  │ Wait 2 days")
-        print("          │ Branch: has tag 'reactivation-responded'?")
-        print("          │   YES → tag converted, assign user, END")
-        print("          │   NO  → Send Email 1 — We've Been Thinking About You")
-        print("  ────────┤")
-        print("  Day  5  │ Wait 3 days")
-        print("          │ Branch: has tag 'reactivation-responded'?")
-        print("          │   YES → tag converted, assign user, END")
-        print("          │   NO  → Send SMS 2 — Exclusive Offer")
-        print("  ────────┤")
-        print("  Day  7  │ Wait 2 days")
-        print("          │ Send Email 2 — Exclusive Offer for Past Clients")
-        print("  ────────┤")
-        print("  Day 12  │ Wait 5 days")
-        print("          │ Branch: has tag 'reactivation-responded'?")
-        print("          │   YES → tag converted, assign user, END")
-        print("          │   NO  → Send SMS 3 — Last Chance")
-        print("  ────────┤")
-        print("  Day 14  │ Wait 2 days")
-        print("          │ Send Email 3 — Last Chance, Saving Your Spot")
-        print("  ────────┤")
-        print("  Day 17  │ Wait 3 days")
-        print("          │ Branch: has tag 'reactivation-responded'?")
-        print("          │   YES → tag converted, assign user, END")
-        print("          │   NO  → tag reactivation-no-response")
-        print("          │         remove tag reactivation-enrolled")
-        print("          │         END")
-        print()
+        print_workflow_manual_steps()
 
-    print("=" * 62)
+    print("=" * 64)
     print()
 
 

@@ -1,319 +1,345 @@
 {
-  "built_at": "2026-04-01T21:36:20.095523Z",
+  "built_at": "2026-04-02T01:32:09.518136Z",
   "location_id": "fCIUhPR1K5pBsyghFmSI",
+  "airtable_webhook_url": "https://hooks.airtable.com/YOUR_WEBHOOK_ID_HERE",
   "tags": {
-    "reactivation-enrolled": null,
-    "reactivation-responded": null,
-    "reactivation-converted": null,
-    "reactivation-unsubscribed": null,
-    "reactivation-no-response": null
+    "reactivation-60day": null,
+    "reactivation-active": null,
+    "warm-reactivation": null,
+    "cold-reactivation": null,
+    "reactivation-booked": null,
+    "seasonal-reentry": null
   },
-  "sms_templates": [
+  "smart_lists": [
     {
-      "name": "Reactivation SMS 1 \u2014 We Miss You (Day 0)",
-      "day": 0,
-      "id": null
+      "name": "Lapsed Clients 60 Day",
+      "filters": [
+        {
+          "field": "lastAppointmentDate",
+          "operator": "more_than_days_ago",
+          "value": 60,
+          "label": "Last Appointment Date > 60 days ago"
+        },
+        {
+          "field": "tags",
+          "operator": "not_contains",
+          "value": "Active Member",
+          "label": "Tag does NOT contain 'Active Member'"
+        },
+        {
+          "field": "tags",
+          "operator": "not_contains",
+          "value": "Do Not Contact",
+          "label": "Tag does NOT contain 'Do Not Contact'"
+        },
+        {
+          "field": "contactType",
+          "operator": "is",
+          "value": "client",
+          "label": "Contact Type is Client"
+        }
+      ]
     },
     {
-      "name": "Reactivation SMS 2 \u2014 Exclusive Offer (Day 5)",
-      "day": 5,
-      "id": null
-    },
-    {
-      "name": "Reactivation SMS 3 \u2014 Last Chance (Day 12)",
-      "day": 12,
-      "id": null
+      "name": "Lapsed Clients 90 Day",
+      "filters": [
+        {
+          "field": "lastAppointmentDate",
+          "operator": "more_than_days_ago",
+          "value": 90,
+          "label": "Last Appointment Date > 90 days ago"
+        },
+        {
+          "field": "tags",
+          "operator": "not_contains",
+          "value": "Active Member",
+          "label": "Tag does NOT contain 'Active Member'"
+        },
+        {
+          "field": "tags",
+          "operator": "not_contains",
+          "value": "Do Not Contact",
+          "label": "Tag does NOT contain 'Do Not Contact'"
+        },
+        {
+          "field": "contactType",
+          "operator": "is",
+          "value": "client",
+          "label": "Contact Type is Client"
+        }
+      ]
     }
   ],
-  "email_templates": [
-    {
-      "name": "Reactivation Email 1 \u2014 We've Been Thinking About You (Day 2)",
-      "day": 2,
-      "id": null
-    },
-    {
-      "name": "Reactivation Email 2 \u2014 Exclusive Offer for Past Clients (Day 7)",
-      "day": 7,
-      "id": null
-    },
-    {
-      "name": "Reactivation Email 3 \u2014 Last Chance, We're Saving Your Spot (Day 14)",
-      "day": 14,
-      "id": null
-    }
-  ],
-  "smart_list": {
-    "name": "Inactive Clients \u2014 Reactivation Candidates",
-    "id": null,
-    "description": "Contacts with no activity in 90+ days who have NOT been enrolled in or completed the reactivation workflow. Use this list to trigger the reactivation workflow in bulk or on a schedule.",
-    "filters": [
-      {
-        "field": "lastActivityDate",
-        "operator": "lt",
-        "value": "90_days_ago",
-        "label": "Last Activity > 90 days ago"
-      },
-      {
-        "field": "tags",
-        "operator": "not_contains",
-        "value": "reactivation-enrolled",
-        "label": "Not already in reactivation sequence"
-      },
-      {
-        "field": "tags",
-        "operator": "not_contains",
-        "value": "reactivation-converted",
-        "label": "Has not already converted"
-      },
-      {
-        "field": "tags",
-        "operator": "not_contains",
-        "value": "reactivation-unsubscribed",
-        "label": "Has not opted out"
-      }
-    ]
-  },
   "workflow": {
     "id": null,
-    "name": "Client Reactivation Workflow",
+    "name": "Reactivation \u2014 Existing Clients",
     "status": "draft",
     "definition": {
-      "name": "Client Reactivation Workflow",
+      "name": "Reactivation \u2014 Existing Clients",
       "locationId": "fCIUhPR1K5pBsyghFmSI",
       "status": "draft",
-      "description": "14-day automated reactivation sequence for inactive clients. Sends 3 SMS + 3 emails with increasing urgency. Branches at every touchpoint \u2014 converts engaged contacts immediately, routes non-responders to the next message, and tags everyone at completion.",
+      "allowReEntry": false,
+      "description": "Automated reactivation sequence for lapsed clients. Trigger: reactivation-60day tag added. Sequence: guard check \u2192 SMS \u2192 3d wait \u2192 Email 1 \u2192 4d wait \u2192 SMS 2 \u2192 7d wait \u2192 Email 2 \u2192 10d wait \u2192 Voicemail \u2192 2d wait \u2192 engagement branch (warm/cold) \u2192 Airtable webhook.",
       "triggers": [
         {
           "type": "TAG_ADDED",
-          "name": "Trigger \u2014 reactivation-start tag added",
+          "name": "Trigger \u2014 reactivation-60day tag added",
           "filters": [
             {
-              "field": "tags",
+              "field": "tag",
               "operator": "CONTAINS",
-              "value": "reactivation-start"
+              "value": "reactivation-60day"
             }
           ]
         }
       ],
+      "goal": {
+        "type": "APPOINTMENT_BOOKED",
+        "name": "Goal \u2014 Appointment Booked",
+        "description": "Exit workflow immediately when contact books an appointment",
+        "exitOnGoal": true,
+        "actions": [
+          {
+            "type": "ADD_TAG",
+            "name": "Tag: reactivation-booked",
+            "tags": [
+              "reactivation-booked"
+            ]
+          },
+          {
+            "type": "WEBHOOK",
+            "name": "Airtable Webhook \u2014 booked",
+            "method": "POST",
+            "url": "https://hooks.airtable.com/YOUR_WEBHOOK_ID_HERE",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": {
+              "contact_first_name": "{{contact.first_name}}",
+              "contact_last_name": "{{contact.last_name}}",
+              "phone": "{{contact.phone}}",
+              "email": "{{contact.email}}",
+              "last_appointment_date": "{{contact.last_appointment_date}}",
+              "campaign_entry_date": "{{workflow.enrollment_date}}",
+              "tags_applied": "{{contact.tags}}",
+              "final_status": "booked",
+              "workflow_exit_date": "{{now}}"
+            }
+          }
+        ]
+      },
       "actions": [
         {
-          "type": "ADD_TAG",
-          "name": "Tag: Enrolled in Reactivation",
-          "tags": [
-            null
-          ]
-        },
-        {
-          "type": "SEND_SMS",
-          "name": "SMS 1 \u2014 We Miss You (Day 0)",
-          "templateId": "SMS_TEMPLATE_1_ID"
-        },
-        {
-          "type": "WAIT",
-          "name": "Wait 2 Days",
-          "delay": {
-            "value": 2,
-            "unit": "days"
-          }
-        },
-        {
           "type": "IF_ELSE",
-          "name": "Branch 1 \u2014 Responded After SMS 1?",
-          "conditions": [
-            {
-              "type": "TAG",
-              "operator": "CONTAINS",
-              "value": null
-            }
-          ],
+          "name": "Step 1 \u2014 Guard: Do Not Contact OR future appointment",
+          "conditions": {
+            "operator": "OR",
+            "filters": [
+              {
+                "type": "CONTACT_TAG",
+                "operator": "CONTAINS",
+                "value": "Do Not Contact"
+              },
+              {
+                "type": "APPOINTMENT",
+                "operator": "EXISTS",
+                "value": "future"
+              }
+            ]
+          },
           "trueActions": [
             {
-              "type": "ADD_TAG",
-              "name": "Tag: Converted",
+              "type": "REMOVE_TAG",
+              "name": "Remove trigger tag",
               "tags": [
-                null
+                "reactivation-60day"
               ]
             },
             {
-              "type": "ASSIGN_USER",
-              "name": "Assign to Sales Team"
-            },
-            {
               "type": "END",
-              "name": "End \u2014 Contact Responded"
+              "name": "End \u2014 Do Not Contact / already booked"
             }
           ],
           "falseActions": [
             {
-              "type": "SEND_EMAIL",
-              "name": "Email 1 \u2014 We've Been Thinking About You (Day 2)",
-              "templateId": "EMAIL_TEMPLATE_1_ID"
+              "type": "SEND_SMS",
+              "name": "Step 2 \u2014 SMS: Check-in",
+              "message": "Hey {{contact.first_name}}! It's {{location.name}} \u2014 we've been thinking about you. It's been a little while since your last visit and we just wanted to check in. How have you been feeling lately?"
             },
             {
               "type": "WAIT",
-              "name": "Wait 3 Days",
+              "name": "Step 3 \u2014 Wait 3 days",
               "delay": {
                 "value": 3,
                 "unit": "days"
               }
             },
             {
+              "type": "SEND_EMAIL",
+              "name": "Step 4 \u2014 Email: What's New",
+              "subject": "What's new at {{location.name}} \u2014 we've been busy",
+              "body": "<!DOCTYPE html>\n<html>\n<body style=\"font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#333;\">\n  <p>Hi {{contact.first_name}},</p>\n\n  <p>We've added some exciting things since your last visit and wanted to make\n  sure you knew about them.</p>\n\n  <ul>\n    <li>[New service or treatment]</li>\n    <li>[New technology or equipment]</li>\n    <li>[New team member or credential]</li>\n  </ul>\n\n  <p>Your wellness goals haven't changed \u2014 and neither has our commitment to\n  helping you reach them. When you're ready to pick back up, we're here.</p>\n\n  <p style=\"text-align:center;margin:32px 0;\">\n    <a href=\"{{location.calendar_link}}\"\n       style=\"background:#2c5f8a;color:#fff;padding:12px 28px;text-decoration:none;\n              border-radius:4px;font-weight:bold;\">\n      Book My Appointment\n    </a>\n  </p>\n\n  <p>{{location.name}}</p>\n\n  <hr style=\"border:1px solid #eee;margin-top:32px;\">\n  <p style=\"font-size:12px;color:#999;\">\n    {{location.address}}, {{location.city}}, {{location.state}} &nbsp;|&nbsp;\n    <a href=\"{{contact.unsubscribe_url}}\">Unsubscribe</a>\n  </p>\n</body>\n</html>"
+            },
+            {
+              "type": "WAIT",
+              "name": "Step 5 \u2014 Wait 4 days",
+              "delay": {
+                "value": 4,
+                "unit": "days"
+              }
+            },
+            {
+              "type": "SEND_SMS",
+              "name": "Step 6 \u2014 SMS: Complimentary Add-On Offer",
+              "message": "{{contact.first_name}}, we'd love to have you back! As a returning client we're offering you a complimentary add-on with your next visit this month \u2014 our way of saying we appreciate you. Ready to book? {{location.calendar_link}}"
+            },
+            {
+              "type": "WAIT",
+              "name": "Step 7 \u2014 Wait 7 days",
+              "delay": {
+                "value": 7,
+                "unit": "days"
+              }
+            },
+            {
+              "type": "SEND_EMAIL",
+              "name": "Step 8 \u2014 Email: Real People, Real Results",
+              "subject": "Real people, real results \u2014 this is what's possible",
+              "body": "<!DOCTYPE html>\n<html>\n<body style=\"font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#333;\">\n  <p>Hi {{contact.first_name}},</p>\n\n  <p>Sometimes the best thing we can say is nothing \u2014 and let our clients do\n  the talking.</p>\n\n  <blockquote style=\"border-left:4px solid #2c5f8a;padding:12px 20px;\n                     background:#f0f7ff;margin:24px 0;border-radius:0 4px 4px 0;\">\n    <p>[Insert testimonial 1 \u2014 relevant to treatment or wellness service]</p>\n  </blockquote>\n\n  <blockquote style=\"border-left:4px solid #2c5f8a;padding:12px 20px;\n                     background:#f0f7ff;margin:24px 0;border-radius:0 4px 4px 0;\">\n    <p>[Insert testimonial 2]</p>\n  </blockquote>\n\n  <blockquote style=\"border-left:4px solid #2c5f8a;padding:12px 20px;\n                     background:#f0f7ff;margin:24px 0;border-radius:0 4px 4px 0;\">\n    <p>[Insert testimonial 3]</p>\n  </blockquote>\n\n  <p>This is what's possible when you invest in yourself consistently. Your\n  last visit was a great step \u2014 let's keep that momentum going.</p>\n\n  <p>Your returning-client offer is still available through [date].</p>\n\n  <p style=\"text-align:center;margin:32px 0;\">\n    <a href=\"{{location.calendar_link}}\"\n       style=\"background:#2c5f8a;color:#fff;padding:12px 28px;text-decoration:none;\n              border-radius:4px;font-weight:bold;\">\n      Book Now\n    </a>\n  </p>\n\n  <p>{{location.name}}</p>\n\n  <hr style=\"border:1px solid #eee;margin-top:32px;\">\n  <p style=\"font-size:12px;color:#999;\">\n    {{location.address}}, {{location.city}}, {{location.state}} &nbsp;|&nbsp;\n    <a href=\"{{contact.unsubscribe_url}}\">Unsubscribe</a>\n  </p>\n</body>\n</html>"
+            },
+            {
+              "type": "WAIT",
+              "name": "Step 9 \u2014 Wait 10 days",
+              "delay": {
+                "value": 10,
+                "unit": "days"
+              }
+            },
+            {
+              "type": "VOICEMAIL",
+              "name": "Step 10 \u2014 Voicemail Drop",
+              "script": "Hey {{contact.first_name}}, this is [Name] from {{location.name}} \u2014 just reaching out personally because we genuinely care about your wellness journey and want to make sure you're still feeling your best. We have something special set aside for you whenever you're ready to come back in. Call or text us anytime \u2014 we'd love to see you soon. Take care!",
+              "note": "Upload audio file manually in GHL Workflow UI after creation."
+            },
+            {
+              "type": "WAIT",
+              "name": "Step 11 \u2014 Wait 2 days",
+              "delay": {
+                "value": 2,
+                "unit": "days"
+              }
+            },
+            {
               "type": "IF_ELSE",
-              "name": "Branch 2 \u2014 Responded After Email 1?",
-              "conditions": [
-                {
-                  "type": "TAG",
-                  "operator": "CONTAINS",
-                  "value": null
-                }
-              ],
+              "name": "Step 12 \u2014 Engagement Check: clicked link OR replied",
+              "conditions": {
+                "operator": "OR",
+                "filters": [
+                  {
+                    "type": "EMAIL_CLICKED",
+                    "operator": "IS_TRUE"
+                  },
+                  {
+                    "type": "SMS_REPLIED",
+                    "operator": "IS_TRUE"
+                  }
+                ]
+              },
               "trueActions": [
                 {
                   "type": "ADD_TAG",
-                  "name": "Tag: Converted",
+                  "name": "Tag: warm-reactivation",
                   "tags": [
-                    null
+                    "warm-reactivation"
                   ]
                 },
                 {
-                  "type": "ASSIGN_USER",
-                  "name": "Assign to Sales Team"
+                  "type": "TASK",
+                  "name": "Internal Task \u2014 warm reactivation outreach",
+                  "title": "{{contact.first_name}} has been engaging with reactivation campaign \u2014 personal outreach recommended",
+                  "dueDate": "{{now + 1 day}}"
+                },
+                {
+                  "type": "SEND_SMS",
+                  "name": "SMS \u2014 Warm Re-engagement",
+                  "message": "{{contact.first_name}}, your complimentary add-on is still waiting for you! Spots are filling up fast this month \u2014 grab yours here: {{location.calendar_link}}. Can't wait to see you back."
+                },
+                {
+                  "type": "WAIT",
+                  "name": "Wait 30 days",
+                  "delay": {
+                    "value": 30,
+                    "unit": "days"
+                  }
+                },
+                {
+                  "type": "WEBHOOK",
+                  "name": "Airtable Webhook \u2014 warm",
+                  "method": "POST",
+                  "url": "https://hooks.airtable.com/YOUR_WEBHOOK_ID_HERE",
+                  "headers": {
+                    "Content-Type": "application/json"
+                  },
+                  "body": {
+                    "contact_first_name": "{{contact.first_name}}",
+                    "contact_last_name": "{{contact.last_name}}",
+                    "phone": "{{contact.phone}}",
+                    "email": "{{contact.email}}",
+                    "last_appointment_date": "{{contact.last_appointment_date}}",
+                    "campaign_entry_date": "{{workflow.enrollment_date}}",
+                    "tags_applied": "{{contact.tags}}",
+                    "final_status": "warm",
+                    "workflow_exit_date": "{{now}}"
+                  }
                 },
                 {
                   "type": "END",
-                  "name": "End \u2014 Contact Responded"
+                  "name": "End \u2014 Warm Branch"
                 }
               ],
               "falseActions": [
                 {
-                  "type": "SEND_SMS",
-                  "name": "SMS 2 \u2014 Exclusive Offer (Day 5)",
-                  "templateId": "SMS_TEMPLATE_2_ID"
-                },
-                {
-                  "type": "WAIT",
-                  "name": "Wait 2 Days",
-                  "delay": {
-                    "value": 2,
-                    "unit": "days"
-                  }
-                },
-                {
-                  "type": "SEND_EMAIL",
-                  "name": "Email 2 \u2014 Exclusive Offer (Day 7)",
-                  "templateId": "EMAIL_TEMPLATE_2_ID"
-                },
-                {
-                  "type": "WAIT",
-                  "name": "Wait 5 Days",
-                  "delay": {
-                    "value": 5,
-                    "unit": "days"
-                  }
-                },
-                {
-                  "type": "IF_ELSE",
-                  "name": "Branch 3 \u2014 Responded After Round 2?",
-                  "conditions": [
-                    {
-                      "type": "TAG",
-                      "operator": "CONTAINS",
-                      "value": null
-                    }
-                  ],
-                  "trueActions": [
-                    {
-                      "type": "ADD_TAG",
-                      "name": "Tag: Converted",
-                      "tags": [
-                        null
-                      ]
-                    },
-                    {
-                      "type": "ASSIGN_USER",
-                      "name": "Assign to Sales Team"
-                    },
-                    {
-                      "type": "END",
-                      "name": "End \u2014 Contact Responded"
-                    }
-                  ],
-                  "falseActions": [
-                    {
-                      "type": "SEND_SMS",
-                      "name": "SMS 3 \u2014 Last Chance (Day 12)",
-                      "templateId": "SMS_TEMPLATE_3_ID"
-                    },
-                    {
-                      "type": "WAIT",
-                      "name": "Wait 2 Days",
-                      "delay": {
-                        "value": 2,
-                        "unit": "days"
-                      }
-                    },
-                    {
-                      "type": "SEND_EMAIL",
-                      "name": "Email 3 \u2014 Last Chance (Day 14)",
-                      "templateId": "EMAIL_TEMPLATE_3_ID"
-                    },
-                    {
-                      "type": "WAIT",
-                      "name": "Wait 3 Days \u2014 Final",
-                      "delay": {
-                        "value": 3,
-                        "unit": "days"
-                      }
-                    },
-                    {
-                      "type": "IF_ELSE",
-                      "name": "Branch 4 \u2014 Final Response Check (Day 17)",
-                      "conditions": [
-                        {
-                          "type": "TAG",
-                          "operator": "CONTAINS",
-                          "value": null
-                        }
-                      ],
-                      "trueActions": [
-                        {
-                          "type": "ADD_TAG",
-                          "name": "Tag: Converted",
-                          "tags": [
-                            null
-                          ]
-                        },
-                        {
-                          "type": "ASSIGN_USER",
-                          "name": "Assign to Sales Team"
-                        },
-                        {
-                          "type": "END",
-                          "name": "End \u2014 Contact Responded"
-                        }
-                      ],
-                      "falseActions": [
-                        {
-                          "type": "ADD_TAG",
-                          "name": "Tag: No Response \u2014 Sequence Complete",
-                          "tags": [
-                            null
-                          ]
-                        },
-                        {
-                          "type": "REMOVE_TAG",
-                          "name": "Remove: Enrolled Tag",
-                          "tags": [
-                            null
-                          ]
-                        },
-                        {
-                          "type": "END",
-                          "name": "End \u2014 No Response After 17 Days"
-                        }
-                      ]
-                    }
+                  "type": "ADD_TAG",
+                  "name": "Tag: cold-reactivation",
+                  "tags": [
+                    "cold-reactivation"
                   ]
+                },
+                {
+                  "type": "SEND_SMS",
+                  "name": "SMS \u2014 Cold Close",
+                  "message": "Hey {{contact.first_name}} \u2014 we totally understand life gets busy and wellness looks different for everyone at different times. We'll give you some space, but we're always here when you're ready. Just reply to this message anytime and we'll take care of you. Take care of yourself!"
+                },
+                {
+                  "type": "ADD_TAG",
+                  "name": "Tag: seasonal-reentry",
+                  "tags": [
+                    "seasonal-reentry"
+                  ]
+                },
+                {
+                  "type": "WEBHOOK",
+                  "name": "Airtable Webhook \u2014 cold",
+                  "method": "POST",
+                  "url": "https://hooks.airtable.com/YOUR_WEBHOOK_ID_HERE",
+                  "headers": {
+                    "Content-Type": "application/json"
+                  },
+                  "body": {
+                    "contact_first_name": "{{contact.first_name}}",
+                    "contact_last_name": "{{contact.last_name}}",
+                    "phone": "{{contact.phone}}",
+                    "email": "{{contact.email}}",
+                    "last_appointment_date": "{{contact.last_appointment_date}}",
+                    "campaign_entry_date": "{{workflow.enrollment_date}}",
+                    "tags_applied": "{{contact.tags}}",
+                    "final_status": "cold",
+                    "workflow_exit_date": "{{now}}"
+                  }
+                },
+                {
+                  "type": "END",
+                  "name": "End \u2014 Cold Branch"
                 }
               ]
             }
